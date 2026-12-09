@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>محاكاة خوارزمية التوصية للمحتوى</title>
+    <!-- تحميل خط Cairo العربي العصري -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- تحميل مكتبة Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- تحميل مكتبة أيقونات Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        cairo: ['Cairo', 'sans-serif'],
+                    },
+                    colors: {
+                        darkBg: '#18191c',
+                        cardBg: '#222428',
+                        surfaceBg: '#2b2e33',
+                        borderSubtle: '#34373d',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Cairo', sans-serif;
+            background-color: #18191c;
+            color: #f3f4f6;
+            overflow-x: hidden;
+            user-select: none;
+        }
+
+        /* تحريك سلس لأشرطة التقدم */
+        .progress-bar-fill {
+            transition: width 0.25s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s ease;
+        }
+
+        /* تحريك البطاقات عند إعادة الترتيب */
+        .queue-item {
+            transition: all 0.35s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+
+        /* توهج ناعم للمحتوى المعروض */
+        .active-feed-card {
+            transition: border-color 0.4s ease, box-shadow 0.4s ease, transform 0.2s ease;
+        }
+
+        /* نبض خفيف لأيقونة الفئة المعروضة */
+        @keyframes softPulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.04); }
+        }
+        .pulse-icon {
+            animation: softPulse 2.5s infinite ease-in-out;
+        }
+
+        /* تأثير وميض عند إعادة الترتيب */
+        @keyframes flashHighlight {
+            0% { background-color: rgba(255, 255, 255, 0.12); }
+            100% { background-color: transparent; }
+        }
+        .rerank-flash {
+            animation: flashHighlight 0.6s ease-out;
+        }
+
+        /* تخصيص شريط التمرير */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 18px;
+            width: 18px;
+            border-radius: 50%;
+            background: #bae6fd;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 10px rgba(186, 230, 253, 0.5);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 6px;
+            cursor: pointer;
+            background: #34373d;
+            border-radius: 999px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between p-3 sm:p-5 md:p-6 max-w-6xl mx-auto">
+
+    <!-- الشريط العلوي: وسيلة الإيضاح وزر الإيقاف المؤقت -->
+    <header class="w-full flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-borderSubtle">
+        <!-- زر الإيقاف المؤقت / التشغيل + عنوان مصغر -->
+        <div class="flex items-center gap-3">
+            <button id="playPauseBtn" onclick="togglePlayPause()" title="إيقاف / استئناف المؤقت"
+                class="w-11 h-11 rounded-full bg-surfaceBg hover:bg-[#363a40] border border-borderSubtle flex items-center justify-center text-gray-200 transition active:scale-95 shadow-md">
+                <i id="playPauseIcon" data-lucide="pause" class="w-5 h-5"></i>
+            </button>
+            <div>
+                <h1 class="text-base sm:text-lg font-bold text-gray-100 leading-tight">محاكاة خوارزمية التوصية</h1>
+                <p id="statusSubtitle" class="text-xs text-gray-400">تتبع مدة التوقف وتحديث أوزان الاهتمام لحظياً</p>
+            </div>
+        </div>
+
+        <!-- دليل الفئات العلوي (Legend) -->
+        <div id="topLegend" class="flex flex-wrap items-center gap-3 sm:gap-5 text-xs sm:text-sm font-semibold">
+            <!-- يتم توليده ديناميكياً عبر JS -->
+        </div>
+    </header>
+
+    <!-- الشبكة الرئيسية المكونة من 3 أعمدة (من اليمين لليسار في RTL) -->
+    <main class="grid grid-cols-1 lg:grid-cols-12 gap-5 my-5 items-stretch flex-grow">
+
+        <!-- العمود الأيمن (4 أعمدة): المحتوى المعروض حالياً -->
+        <section class="lg:col-span-4 flex flex-col">
+            <h2 class="text-center text-sm font-bold text-gray-300 mb-3">المحتوى المعروض</h2>
+            
+            <div id="activeCard" class="active-feed-card flex-grow bg-cardBg rounded-2xl border-2 p-5 flex flex-col items-center justify-between relative overflow-hidden min-h-[340px]">
+                
+                <!-- شارة نمط التصفح التلقائي إن وجدت -->
+                <div id="autoBotBadge" class="hidden absolute top-3 right-3 bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[11px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>
+                    <span>محاكاة تلقائية نشطة</span>
+                </div>
+
+                <!-- مؤشر إعجاب سريع عائم -->
+                <div id="likeFeedback" class="pointer-events-none opacity-0 transition-all duration-300 absolute top-1/3 text-4xl transform scale-50">
+                    ❤️
+                </div>
+
+                <!-- مسافة علوية -->
+                <div class="w-full flex justify-between items-center text-xs text-gray-500">
+                    <span id="cardIndexBadge">#1 في الخلاصة</span>
+                    <span id="cardWeightBadge" class="font-bold px-2 py-0.5 rounded-md bg-surfaceBg text-gray-300">20%</span>
+                </div>
+
+                <!-- الدائرة المتوهجة وأيقونة الفئة -->
+                <div class="my-4 flex flex-col items-center">
+                    <div id="activeIconRing" class="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 flex items-center justify-center relative pulse-icon bg-darkBg/60">
+                        <div id="activeIconContainer" class="flex items-center justify-center">
+                            <!-- أيقونة الفئة -->
+                        </div>
+                        <!-- نقطة صغيرة متوهجة على المحيط -->
+                        <span id="orbitDot" class="w-2.5 h-2.5 rounded-full absolute -bottom-1 right-4"></span>
+                    </div>
+                </div>
+
+                <!-- بيانات المحتوى ومدة التوقف -->
+                <div class="text-center space-y-1.5 my-2">
+                    <div class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white" dir="ltr">
+                        <span id="cardDwellDisplay">0.0</span> <span class="text-lg font-bold text-gray-300">ث</span>
+                    </div>
+                    <div id="activeCategoryName" class="text-base sm:text-lg font-bold">
+                        الحيوانات
+                    </div>
+                    <div id="activeSubtopic" class="text-xs sm:text-sm text-gray-400 font-medium">
+                        حياة برية
+                    </div>
+                </div>
+
+                <!-- أزرار التفاعل السريع داخل البطاقة (إعجاب / عدم اهتمام) -->
+                <div class="w-full pt-3 mt-2 border-t border-borderSubtle/70 flex items-center justify-center gap-3">
+                    <button onclick="triggerLike()" class="flex-1 py-2 px-3 rounded-xl bg-surfaceBg hover:bg-pink-500/20 hover:text-pink-300 border border-borderSubtle text-xs font-bold text-gray-300 flex items-center justify-center gap-1.5 transition active:scale-95">
+                        <i data-lucide="heart" class="w-4 h-4 text-pink-400"></i>
+                        <span>إعجاب (+وزن)</span>
+                    </button>
+                    <button onclick="triggerSkip()" class="flex-1 py-2 px-3 rounded-xl bg-surfaceBg hover:bg-red-500/20 hover:text-red-300 border border-borderSubtle text-xs font-bold text-gray-300 flex items-center justify-center gap-1.5 transition active:scale-95">
+                        <i data-lucide="thumbs-down" class="w-4 h-4 text-gray-400"></i>
+                        <span>تخطي سريع (-وزن)</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- العمود الأوسط (4 أعمدة): أوزان الاهتمام -->
+        <section class="lg:col-span-4 flex flex-col">
+            <h2 class="text-center text-sm font-bold text-gray-300 mb-3">أوزان الاهتمام</h2>
+            
+            <div id="weightsContainer" class="flex-grow flex flex-col justify-between gap-2.5 bg-cardBg/40 rounded-2xl p-3 border border-borderSubtle/50">
+                <!-- يتم توليد أشرطة التقدم الخمسة هنا -->
+            </div>
+        </section>
+
+        <!-- العمود الأيسر (4 أعمدة): القائمة القادمة -->
+        <section class="lg:col-span-4 flex flex-col">
+            <div class="flex items-center justify-center gap-2 mb-3">
+                <h2 class="text-center text-sm font-bold text-gray-300">القائمة القادمة</h2>
+                <span id="rerankBadge" class="hidden text-[11px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-full font-bold">
+                    تم تحديث الترتيب!
+                </span>
+            </div>
+
+            <div id="upcomingQueueContainer" class="flex-grow flex flex-col justify-between gap-2.5">
+                <!-- يتم توليد العناصر الأربعة القادمة هنا -->
+            </div>
+        </section>
+
+    </main>
+
+    <!-- شريط الإحصائيات والتحكم السفلي -->
+    <footer class="w-full pt-4 border-t border-borderSubtle space-y-4">
+        
+        <!-- صف المقاييس الثلاثة -->
+        <div class="grid grid-cols-3 gap-2 sm:gap-4 text-center bg-cardBg/60 py-3 px-2 rounded-2xl border border-borderSubtle/60">
+            <div>
+                <div class="text-xs text-gray-400 mb-0.5">مدة التوقف</div>
+                <div class="text-base sm:text-xl font-extrabold text-white" dir="ltr">
+                    <span id="footerDwellTime">0.0</span> <span class="text-sm font-bold text-gray-300">ث</span>
+                </div>
+            </div>
+            <div class="border-x border-borderSubtle">
+                <div class="text-xs text-gray-400 mb-0.5">الفئة الأعلى</div>
+                <div id="footerTopCategory" class="text-base sm:text-xl font-extrabold text-purple-400">
+                    متساوي
+                </div>
+            </div>
+            <div>
+                <div class="text-xs text-gray-400 mb-0.5">إعادة الترتيب</div>
+                <div id="footerRerankCount" class="text-base sm:text-xl font-extrabold text-white">
+                    0
+                </div>
+            </div>
+        </div>
+
+        <!-- صف أزرار الإجراء الرئيسية -->
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <!-- زر التقليب الرئيسي العريض -->
+            <button onclick="swipeNext()" class="flex-grow py-3.5 px-6 rounded-full bg-[#bae6fd] hover:bg-[#7dd3fc] text-[#0f172a] font-extrabold text-base sm:text-lg flex items-center justify-center gap-2.5 transition transform active:scale-[0.99] shadow-lg shadow-sky-500/10 cursor-pointer">
+                <span>تقليب للمحتوى التالي</span>
+                <i data-lucide="arrow-left" class="w-5 h-5 stroke-[2.5]"></i>
+            </button>
+
+            <!-- زر إعادة الضبط -->
+            <button onclick="resetSimulation()" class="py-3.5 px-6 rounded-full bg-surfaceBg hover:bg-[#353940] border border-borderSubtle text-gray-200 font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                <span>إعادة ضبط</span>
+            </button>
+        </div>
+
+        <!-- إعدادات الخوارزمية وأنماط التصفح -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+            
+            <!-- حساسية الخوارزمية -->
+            <div class="bg-cardBg rounded-2xl p-3.5 border border-borderSubtle flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs sm:text-sm font-bold text-gray-300 flex items-center gap-1.5">
+                        <i data-lucide="sliders" class="w-4 h-4 text-sky-400"></i>
+                        حساسية الخوارزمية
+                    </span>
+                    <span id="sensitivityLabel" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-300">
+                        متوسطة (1.0x)
+                    </span>
+                </div>
+                <div class="flex items-center gap-3 pt-1">
+                    <span class="text-[11px] text-gray-500">بطيئة</span>
+                    <input id="sensitivitySlider" type="range" min="1" max="3" step="1" value="2" oninput="updateSensitivity(this.value)" class="w-full">
+                    <span class="text-[11px] text-gray-500">سريعة</span>
+                </div>
+            </div>
+
+            <!-- نمط التصفح (أزرار المحاكاة التلقائية أو اليدوية) -->
+            <div class="bg-cardBg rounded-2xl p-3.5 border border-borderSubtle flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs sm:text-sm font-bold text-gray-300 flex items-center gap-1.5">
+                        <i data-lucide="bot" class="w-4 h-4 text-purple-400"></i>
+                        نمط التصفح
+                    </span>
+                    <span id="modeDesc" class="text-[11px] text-gray-400">تحكم يدوي كامل</span>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+                    <button onclick="setBrowsingMode('manual')" id="mode-manual" class="mode-btn py-1.5 px-2 rounded-xl text-xs font-bold border transition bg-sky-500/20 border-sky-400 text-sky-300">
+                        يدوي
+                    </button>
+                    <button onclick="setBrowsingMode('animals')" id="mode-animals" class="mode-btn py-1.5 px-2 rounded-xl text-xs font-bold border border-borderSubtle bg-surfaceBg text-gray-300 hover:bg-[#353940] transition">
+                        🐾 محب حيوانات
+                    </button>
+                    <button onclick="setBrowsingMode('food')" id="mode-food" class="mode-btn py-1.5 px-2 rounded-xl text-xs font-bold border border-borderSubtle bg-surfaceBg text-gray-300 hover:bg-[#353940] transition">
+                        🍔 عشاق الطعام
+                    </button>
+                    <button onclick="setBrowsingMode('sports')" id="mode-sports" class="mode-btn py-1.5 px-2 rounded-xl text-xs font-bold border border-borderSubtle bg-surfaceBg text-gray-300 hover:bg-[#353940] transition">
+                        ⚽ رياضي
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </footer>
+
+    <script>
+        // تعريف الفئات الخمس مع ألوانها وأيقوناتها ومواضيعها الفرعية
+        const CATEGORIES = [
+            {
+                id: 'nature',
+                name: 'الطبيعة',
+                color: '#4ade80', // أخضر زمردي
+                icon: 'trees',
+                subtopics: ['جبال وشلالات', 'غروب فوق البحر', 'غابات استوائية', 'سماء مرصعة بالنجوم', 'أنهار ووديان']
+            },
+            {
+                id: 'food',
+                name: 'الطعام',
+                color: '#fb923c', // برتقالي حيوي
+                icon: 'utensils',
+                subtopics: ['حلويات منزلية', 'وصفات باستا إيطالية', 'قهوة مختصة', 'مشويات على الفحم', 'مخبوزات طازجة']
+            },
+            {
+                id: 'shoes',
+                name: 'الأحذية',
+                color: '#f472b6', // وردي ساطع
+                icon: 'footprints',
+                subtopics: ['أحذية جري احترافية', 'تصاميم كلاسيكية', 'أحذية رياضية نادرة', 'مراجعة خامات الجلد', 'تنسيق ألوان']
+            },
+            {
+                id: 'sports',
+                name: 'الرياضة',
+                color: '#7dd3fc', // أزرق سماوي
+                icon: 'dumbbell',
+                subtopics: ['معدات لياقة', 'تمارين مقاومة منزلية', 'أهداف كرة قدم', 'سباقات الماراثون', 'تمارين إطالة']
+            },
+            {
+                id: 'animals',
+                name: 'الحيوانات',
+                color: '#c084fc', // بنفسجي ناعم
+                icon: 'paw-print',
+                subtopics: ['حياة برية', 'قطط لطيفة ومضحكة', 'تدريب الكلاب الذكية', 'عالم البحار والشعاب', 'طيور نادرة']
+            }
+        ];
+
+        // حالة المحاكاة
+        let state = {
+            weights: {
+                nature: 20,
+                food: 20,
+                shoes: 20,
+                sports: 20,
+                animals: 20
+            },
+            activeItem: null,
+            upcomingQueue: [],
+            dwellTime: 0,
+            isPaused: false,
+            rerankCount: 0,
+            feedCounter: 1,
+            sensitivity: 1.0, // 0.5 منخفضة، 1.0 متوسطة، 2.2 عالية
+            browsingMode: 'manual', // manual, animals, food, sports
+            botTimer: 0
+        };
+
+        let lastQueueOrderSignature = '';
+        let tickInterval = null;
+
+        // تهيئة التطبيق عند التحميل
+        function initApp() {
+            renderTopLegend();
+            resetSimulation();
+            startLoop();
+        }
+
+        // رسم دليل الفئات في الأعلى
+        function renderTopLegend() {
+            const legendEl = document.getElementById('topLegend');
+            legendEl.innerHTML = CATEGORIES.map(cat => `
+                <div class="flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition" onclick="boostCategory('${cat.id}')" title="اضغط لزيادة وزن ${cat.name}">
+                    <span class="text-gray-200">${cat.name}</span>
+                    <span class="w-2.5 h-2.5 rounded-full inline-block" style="background-color: ${cat.color}; box-shadow: 0 0 8px ${cat.color}80;"></span>
+                </div>
+            `).join('');
+        }
+
+        // إنشاء عنصر محتوى عشوائي لفئة معينة
+        function createContentItem(categoryId) {
+            const cat = CATEGORIES.find(c => c.id === categoryId) || CATEGORIES[0];
+            const subtopic = cat.subtopics[Math.floor(Math.random() * cat.subtopics.length)];
+            return {
+                uid: Math.random().toString(36).substring(2, 9),
+                categoryId: cat.id,
+                subtopic: subtopic
+            };
+        }
+
+        // اختيار فئة بناءً على الأوزان الحالية (احتمالية موزونة)
+        function pickWeightedCategory(excludeId = null) {
+            const pool = CATEGORIES.map(cat => {
+                let w = state.weights[cat.id];
+                // تقليل تكرار نفس الفئة مرتين متتاليتين إلا إذا كان وزنها عالياً جداً
+                if (cat.id === excludeId && w < 65) {
+                    w *= 0.4;
+                }
+                return { id: cat.id, weight: Math.max(w, 2) };
+            });
+
+            const totalWeight = pool.reduce((sum, item) => sum + item.weight, 0);
+            let random = Math.random() * totalWeight;
+            for (const item of pool) {
+                if (random < item.weight) return item.id;
+                random -= item.weight;
+            }
+            return pool[0].id;
+        }
+
+        // إعادة ضبط المحاكاة بالكامل
+        function resetSimulation() {
+            state.weights = {
+                nature: 20,
+                food: 20,
+                shoes: 20,
+                sports: 20,
+                animals: 20
+            };
+            state.dwellTime = 0;
+            state.rerankCount = 0;
+            state.feedCounter = 1;
+            state.botTimer = 0;
+
+            // تعيين محتوى مبدئي
+            state.activeItem = createContentItem('animals');
+            
+            // بناء القائمة القادمة (4 عناصر)
+            state.upcomingQueue = [
+                createContentItem('sports'),
+                createContentItem('food'),
+                createContentItem('nature'),
+                createContentItem('shoes')
+            ];
+
+            lastQueueOrderSignature = state.upcomingQueue.map(i => i.uid).join(',');
+            updateUI(false);
+        }
+
+        // حلقة التحديث الزمنية (كل 100 مللي ثانية)
+        function startLoop() {
+            if (tickInterval) clearInterval(tickInterval);
+            tickInterval = setInterval(() => {
+                if (state.isPaused) return;
+
+                // زيادة مدة التوقف
+                state.dwellTime += 0.1;
+                state.botTimer += 0.1;
+
+                // إذا تجاوزت مدة التوقف 1.5 ثانية، تبدأ الخوارزمية بزيادة وزن الفئة المعروضة تدريجياً
+                if (state.dwellTime > 1.2) {
+                    const gain = 0.22 * state.sensitivity;
+                    adjustWeights(state.activeItem.categoryId, gain);
+                }
+
+                // منطق المحاكاة التلقائية (Browsing Modes)
+                handleBrowsingBot();
+
+                // تحديث الواجهة
+                updateDwellDisplays();
+            }, 100);
+        }
+
+        // منطق المحاكاة التلقائية للأنماط الجاهزة
+        function handleBrowsingBot() {
+            if (state.browsingMode === 'manual') return;
+
+            const targetCat = state.browsingMode; // 'animals' | 'food' | 'sports'
+            const isTarget = state.activeItem.categoryId === targetCat;
+
+            if (isTarget) {
+                // إذا كان المحتوى يطابق اهتمام المستخدم الافتراضي، يشاهده لفترة طويلة (5.5 ثوانٍ) ويعجب به
+                if (Math.abs(state.botTimer - 2.0) < 0.06) {
+                    triggerLike();
+                }
+                if (state.botTimer >= 5.5) {
+                    swipeNext();
+                }
+            } else {
+                // إذا كان المحتوى لا يطابق اهتمامه، يقلّبه بسرعة بعد 0.8 ثانية
+                if (state.botTimer >= 0.8) {
+                    swipeNext();
+                }
+            }
+        }
+
+        // تعديل الأوزان مع الحفاظ على المجموع = 100%
+        function adjustWeights(targetCategoryId, delta) {
+            const currentTargetWeight = state.weights[targetCategoryId];
+            
+            // وضع حدود منطقية (بين 3% و 88%)
+            let newTargetWeight = Math.min(88, Math.max(3, currentTargetWeight + delta));
+            const actualDelta = newTargetWeight - currentTargetWeight;
+            if (Math.abs(actualDelta) < 0.01) return;
+
+            state.weights[targetCategoryId] = newTargetWeight;
+
+            // توزيع الفرق عكسياً على باقي الفئات الأربع
+            const otherIds = CATEGORIES.map(c => c.id).filter(id => id !== targetCategoryId);
+            const sumOthers = otherIds.reduce((sum, id) => sum + state.weights[id], 0);
+
+            if (sumOthers > 0) {
+                otherIds.forEach(id => {
+                    const proportion = state.weights[id] / sumOthers;
+                    state.weights[id] = Math.max(2, state.weights[id] - (actualDelta * proportion));
+                });
+            }
+
+            // تطبيع الأوزان لضمان أن المجموع الدقيق هو 100
+            normalizeWeights();
+
+            // إعادة ترتيب القائمة القادمة بناءً على الأوزان الجديدة
+            rerankUpcomingQueue();
+
+            // تحديث الأشرطة والقائمة
+            renderWeights();
+            renderUpcomingQueue();
+            updateFooterStats();
+        }
+
+        // تطبيع الأوزان لتساوي 100% بدقة
+        function normalizeWeights() {
+            const total = Object.values(state.weights).reduce((a, b) => a + b, 0);
+            for (let key in state.weights) {
+                state.weights[key] = (state.weights[key] / total) * 100;
+            }
+        }
+
+        // إعادة ترتيب القائمة القادمة ديناميكياً عند تغير الأوزان
+        function rerankUpcomingQueue() {
+            // فرز القائمة القادمة تنازلياً حسب وزن الفئة الحالي
+            state.upcomingQueue.sort((a, b) => state.weights[b.categoryId] - state.weights[a.categoryId]);
+
+            const newSignature = state.upcomingQueue.map(i => i.uid).join(',');
+            if (lastQueueOrderSignature && newSignature !== lastQueueOrderSignature) {
+                state.rerankCount++;
+                lastQueueOrderSignature = newSignature;
+                showRerankNotification();
+            }
+        }
+
+        // إظهار تنبيه بصري خفيف عند إعادة ترتيب القائمة
+        function showRerankNotification() {
+            const badge = document.getElementById('rerankBadge');
+            badge.classList.remove('hidden');
+            clearTimeout(badge._timeout);
+            badge._timeout = setTimeout(() => {
+                badge.classList.add('hidden');
+            }, 1400);
+        }
+
+        // التقليب للمحتوى التالي
+        function swipeNext() {
+            // إذا قلّب المستخدم بسرعة فائقة (أقل من 0.9 ثانية)، ينخفض وزن الفئة قليلاً
+            if (state.dwellTime < 0.9) {
+                adjustWeights(state.activeItem.categoryId, -2.5 * state.sensitivity);
+            }
+
+            // سحب العنصر الأول من القائمة القادمة
+            const nextItem = state.upcomingQueue.shift();
+            state.activeItem = nextItem;
+            state.dwellTime = 0;
+            state.botTimer = 0;
+            state.feedCounter++;
+
+            // توليد عنصر جديد وإضافته للقائمة القادمة بناءً على الأوزان المحدثة
+            const lastCatId = state.upcomingQueue[state.upcomingQueue.length - 1]?.categoryId;
+            const newCatId = pickWeightedCategory(lastCatId);
+            state.upcomingQueue.push(createContentItem(newCatId));
+
+            // إعادة ترتيب القائمة
+            state.upcomingQueue.sort((a, b) => state.weights[b.categoryId] - state.weights[a.categoryId]);
+            lastQueueOrderSignature = state.upcomingQueue.map(i => i.uid).join(',');
+
+            updateUI(true);
+        }
+
+        // القفز مباشرة إلى عنصر محدد في القائمة القادمة
+        function jumpToQueueItem(index) {
+            const selected = state.upcomingQueue.splice(index, 1)[0];
+            state.activeItem = selected;
+            state.dwellTime = 0;
+            state.botTimer = 0;
+            state.feedCounter++;
+
+            // منح دفعة اهتمام بسيطة لاختياره يدوياً
+            adjustWeights(selected.categoryId, 3.5 * state.sensitivity);
+
+            // تعويض العنصر الناقص
+            const newCatId = pickWeightedCategory(selected.categoryId);
+            state.upcomingQueue.push(createContentItem(newCatId));
+            state.upcomingQueue.sort((a, b) => state.weights[b.categoryId] - state.weights[a.categoryId]);
+            lastQueueOrderSignature = state.upcomingQueue.map(i => i.uid).join(',');
+
+            updateUI(true);
+        }
+
+        // تفاعل: إعجاب بالمحتوى الحالي
+        function triggerLike() {
+            adjustWeights(state.activeItem.categoryId, 7.5 * state.sensitivity);
+            
+            // تأثير قلب عائم
+            const heart = document.getElementById('likeFeedback');
+            heart.classList.remove('opacity-0', 'scale-50');
+            heart.classList.add('opacity-100', 'scale-125', '-translate-y-6');
+            setTimeout(() => {
+                heart.classList.remove('opacity-100', 'scale-125', '-translate-y-6');
+                heart.classList.add('opacity-0', 'scale-50');
+            }, 600);
+        }
+
+        // تفاعل: تخطي سريع سلبي
+        function triggerSkip() {
+            adjustWeights(state.activeItem.categoryId, -6.0 * state.sensitivity);
+            state.dwellTime = 1.0; // منع الخصم المزدوج عند التقليب
+            swipeNext();
+        }
+
+        // تعزيز فئة عند النقر عليها في الشريط العلوي
+        function boostCategory(catId) {
+            adjustWeights(catId, 6.0);
+        }
+
+        // تحديث الواجهة بالكامل
+        function updateUI(animateCard = false) {
+            renderActiveCard(animateCard);
+            renderWeights();
+            renderUpcomingQueue();
+            updateFooterStats();
+            updateDwellDisplays();
+            lucide.createIcons();
+        }
+
+        // تحديث أرقام المؤقت فقط (للحفاظ على سلاسة 60 إطار/ثانية)
+        function updateDwellDisplays() {
+            const formatted = state.dwellTime.toFixed(1);
+            document.getElementById('cardDwellDisplay').textContent = formatted;
+            document.getElementById('footerDwellTime').textContent = formatted;
+        }
+
+        // رسم بطاقة المحتوى المعروض حالياً
+        function renderActiveCard(animate) {
+            const cat = CATEGORIES.find(c => c.id === state.activeItem.categoryId);
+            const cardEl = document.getElementById('activeCard');
+            const ringEl = document.getElementById('activeIconRing');
+            const iconContainer = document.getElementById('activeIconContainer');
+            const orbitDot = document.getElementById('orbitDot');
+            const catNameEl = document.getElementById('activeCategoryName');
+            const subtopicEl = document.getElementById('activeSubtopic');
+            const indexBadge = document.getElementById('cardIndexBadge');
+            const weightBadge = document.getElementById('cardWeightBadge');
+
+            // تطبيق الألوان المتوهجة للفئة
+            cardEl.style.borderColor = cat.color;
+            cardEl.style.boxShadow = `0 0 25px -5px ${cat.color}33`;
+            
+            ringEl.style.borderColor = cat.color;
+            ringEl.style.boxShadow = `inset 0 0 20px ${cat.color}25, 0 0 20px ${cat.color}30`;
+            
+            orbitDot.style.backgroundColor = cat.color;
+            orbitDot.style.boxShadow = `0 0 8px ${cat.color}`;
+
+            iconContainer.innerHTML = `<i data-lucide="${cat.icon}" class="w-11 h-11 sm:w-12 sm:h-12" style="color: ${cat.color};"></i>`;
+            
+            catNameEl.textContent = cat.name;
+            catNameEl.style.color = cat.color;
+            subtopicEl.textContent = state.activeItem.subtopic;
+
+            indexBadge.textContent = `#${state.feedCounter} في الخلاصة`;
+            const roundedWeight = Math.round(state.weights[cat.id]);
+            weightBadge.textContent = `الوزن: ${roundedWeight}%`;
+            weightBadge.style.color = cat.color;
+
+            if (animate) {
+                cardEl.classList.add('scale-[0.98]');
+                setTimeout(() => cardEl.classList.remove('scale-[0.98]'), 150);
+            }
+        }
+
+        // رسم أشرطة أوزان الاهتمام في العمود الأوسط
+        function renderWeights() {
+            const container = document.getElementById('weightsContainer');
+            
+            // تحديد الفئة الأعلى حالياً لتمييزها بإطار كما في الصورة
+            let topCatId = CATEGORIES[0].id;
+            let maxW = -1;
+            CATEGORIES.forEach(c => {
+                if (state.weights[c.id] > maxW) {
+                    maxW = state.weights[c.id];
+                    topCatId = c.id;
+                }
+            });
+
+            container.innerHTML = CATEGORIES.map(cat => {
+                const weightVal = Math.round(state.weights[cat.id]);
+                const isTop = cat.id === topCatId && maxW > 22;
+
+                return `
+                    <div class="p-3 rounded-xl transition-all duration-300 ${isTop ? 'bg-surfaceBg border border-borderSubtle shadow-md' : 'bg-transparent border border-transparent'}">
+                        <div class="flex items-center justify-between mb-2">
+                            <!-- اسم الفئة والنقطة الملونة (يمين في RTL) -->
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm font-bold text-gray-200">${cat.name}</span>
+                            </div>
+                            <!-- النسبة المئوية (يسار في RTL) -->
+                            <span class="text-xs font-extrabold ${isTop ? 'text-white' : 'text-gray-400'}" dir="ltr">${weightVal}%</span>
+                        </div>
+                        
+                        <!-- شريط التقدم الأفقي -->
+                        <div class="w-full h-2.5 bg-darkBg rounded-full overflow-hidden flex items-center p-0.5 border border-borderSubtle/40">
+                            <div class="progress-bar-fill h-full rounded-full" 
+                                 style="width: ${Math.max(weightVal, 4)}%; background-color: ${cat.color}; box-shadow: 0 0 10px ${cat.color}66;">
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // رسم القائمة القادمة في العمود الأيسر
+        function renderUpcomingQueue() {
+            const container = document.getElementById('upcomingQueueContainer');
+
+            container.innerHTML = state.upcomingQueue.map((item, idx) => {
+                const cat = CATEGORIES.find(c => c.id === item.categoryId);
+                const weightVal = Math.round(state.weights[cat.id]);
+                const isFirst = idx === 0;
+
+                return `
+                    <div onclick="jumpToQueueItem(${idx})" title="اضغط للانتقال فوراً لهذا المحتوى"
+                         class="queue-item cursor-pointer rounded-xl p-3.5 bg-cardBg hover:bg-surfaceBg border transition flex items-center justify-between group ${isFirst ? 'border-sky-300/70 shadow-sm' : 'border-borderSubtle'}">
+                        
+                        <!-- تفاصيل المحتوى (يمين) -->
+                        <div class="flex items-start gap-2.5">
+                            <span class="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0" style="background-color: ${cat.color}; box-shadow: 0 0 8px ${cat.color};"></span>
+                            <div>
+                                <div class="text-sm font-bold text-gray-100 group-hover:text-white transition">${cat.name}</div>
+                                <div class="text-xs text-gray-400 mt-0.5">${item.subtopic}</div>
+                            </div>
+                        </div>
+
+                        <!-- النسبة المئوية (يسار) -->
+                        <div class="flex flex-col items-end">
+                            <span class="text-xs font-extrabold" style="color: ${cat.color};" dir="ltr">${weightVal}%</span>
+                            ${isFirst ? '<span class="text-[10px] text-sky-300/80 mt-0.5">التالي</span>' : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // تحديث الإحصائيات السفلية
+        function updateFooterStats() {
+            let topCat = CATEGORIES[0];
+            let maxW = -1;
+            let allEqual = true;
+
+            CATEGORIES.forEach(c => {
+                if (Math.abs(state.weights[c.id] - 20) > 1.5) allEqual = false;
+                if (state.weights[c.id] > maxW) {
+                    maxW = state.weights[c.id];
+                    topCat = c;
+                }
+            });
+
+            const topEl = document.getElementById('footerTopCategory');
+            if (allEqual) {
+                topEl.textContent = 'متساوي';
+                topEl.style.color = '#e5e7eb';
+            } else {
+                topEl.textContent = topCat.name;
+                topEl.style.color = topCat.color;
+            }
+
+            document.getElementById('footerRerankCount').textContent = state.rerankCount;
+        }
+
+        // إيقاف / استئناف المؤقت
+        function togglePlayPause() {
+            state.isPaused = !state.isPaused;
+            const iconEl = document.getElementById('playPauseIcon');
+            const subEl = document.getElementById('statusSubtitle');
+            
+            if (state.isPaused) {
+                iconEl.setAttribute('data-lucide', 'play');
+                subEl.textContent = 'المحاكاة متوقفة مؤقتاً';
+                subEl.classList.add('text-amber-400');
+            } else {
+                iconEl.setAttribute('data-lucide', 'pause');
+                subEl.textContent = 'تتبع مدة التوقف وتحديث أوزان الاهتمام لحظياً';
+                subEl.classList.remove('text-amber-400');
+            }
+            lucide.createIcons();
+        }
+
+        // تغيير حساسية الخوارزمية
+        function updateSensitivity(val) {
+            const label = document.getElementById('sensitivityLabel');
+            if (val == 1) {
+                state.sensitivity = 0.5;
+                label.textContent = 'منخفضة (0.5x)';
+            } else if (val == 2) {
+                state.sensitivity = 1.0;
+                label.textContent = 'متوسطة (1.0x)';
+            } else {
+                state.sensitivity = 2.2;
+                label.textContent = 'عالية (2.2x)';
+            }
+        }
+
+        // تغيير نمط التصفح (يدوي أو تلقائي)
+        function setBrowsingMode(mode) {
+            state.browsingMode = mode;
+            state.botTimer = 0;
+
+            // تحديث مظهر الأزرار
+            document.querySelectorAll('.mode-btn').forEach(btn => {
+                btn.className = 'mode-btn py-1.5 px-2 rounded-xl text-xs font-bold border border-borderSubtle bg-surfaceBg text-gray-300 hover:bg-[#353940] transition';
+            });
+            const activeBtn = document.getElementById(`mode-${mode}`);
+            activeBtn.className = 'mode-btn py-1.5 px-2 rounded-xl text-xs font-bold border transition bg-sky-500/20 border-sky-400 text-sky-300';
+
+            const badge = document.getElementById('autoBotBadge');
+            const desc = document.getElementById('modeDesc');
+
+            if (mode === 'manual') {
+                badge.classList.add('hidden');
+                desc.textContent = 'تحكم يدوي كامل';
+            } else {
+                badge.classList.remove('hidden');
+                if (state.isPaused) togglePlayPause();
+                
+                const names = {
+                    animals: 'يشاهد الحيوانات طويلاً ويتخطى البقية',
+                    food: 'يشاهد الطعام طويلاً ويتخطى البقية',
+                    sports: 'يشاهد الرياضة طويلاً ويتخطى البقية'
+                };
+                desc.textContent = names[mode];
+            }
+        }
+
+        // تشغيل التهيئة
+        window.addEventListener('DOMContentLoaded', initApp);
+    </script>
+</body>
+</html>
